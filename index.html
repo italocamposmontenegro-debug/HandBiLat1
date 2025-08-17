@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Neurotouch Bilateral · Móvil + Métricas (X fijo)</title>
+  <style>
+    html, body { margin:0; padding:0; height:100%; background:#0b0f14; color:#e6edf3; font-family: -apple-system, system-ui, Roboto, 'Segoe UI', Ubuntu, Cantarell, Arial; }
+    #app { position:relative; display:grid; grid-template-rows:auto 1fr auto; height:100%; }
+    header, footer { padding:10px 12px; background:rgba(255,255,255,0.05); }
+    header { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+    h1 { font-size:16px; margin:0; font-weight:600; }
+    .controls { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    button, select, input {
+      -webkit-tap-highlight-color: transparent;
+      background:#111822; color:#e6edf3; border:1px solid #223043; border-radius:10px; padding:10px 12px; font-size:14px;
+    }
+    input[type="number"] { width: 84px; }
+    #stage { position:relative; overflow:hidden; }
+    #canvas { position:absolute; inset:0; touch-action:none; }
+    #video { position:absolute; right:8px; bottom:8px; width:160px; height:120px; border-radius:10px; border:1px solid #223043; object-fit:cover; display:none; transform: scaleX(-1); }
+    .hud { position:absolute; top:10px; left:12px; display:flex; flex-direction:column; gap:6px; z-index:5; }
+    .row { display:flex; gap:6px; flex-wrap:wrap; }
+    .pill { display:inline-flex; align-items:center; gap:6px; background:#0f1722; border:1px solid #223043; border-radius:999px; padding:6px 10px; font-size:12px; }
+    #overlay { position:absolute; inset:0; display:grid; place-items:center; background:radial-gradient(800px 600px at 50% 50%, rgba(15,23,34,.88), rgba(7,10,15,.95)); z-index:10; }
+    .card { width:min(96vw, 780px); background:#0f1722; border:1px solid #223043; border-radius:14px; padding:16px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; }
+    .legend { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; font-size:14px; color:#c9d7e3; margin-top:8px; }
+    .dot { width:12px; height:12px; display:inline-block; border-radius:999px; margin-right:8px; border:1px solid rgba(255,255,255,.6); vertical-align:middle; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>Neurotouch Bilateral · Móvil + Métricas (X fijo)</h1>
+      <div class="controls">
+        <button id="startBtn">Iniciar</button>
+        <button id="stopBtn" disabled>Detener</button>
+        <button id="resetBtn">Reset</button>
+        <button id="toggleVideo">Video</button>
+        <select id="levelSelect" title="Nivel inicial">
+          <option value="1">Nivel 1</option>
+          <option value="2">Nivel 2</option>
+          <option value="3">Nivel 3</option>
+          <option value="4">Nivel 4</option>
+          <option value="5">Nivel 5</option>
+        </select>
+        <label>Minutos sesión <input type="number" id="minutesInput" min="1" max="60" value="5"></label>
+        <label>Meta encuentros <input type="number" id="targetInput" min="1" max="200" value="20"></label>
+        <button id="exportBtn" disabled>Exportar CSV</button>
+      </div>
+    </header>
+
+    <div id="stage">
+      <canvas id="canvas"></canvas>
+      <video id="video" playsinline autoplay muted></video>
+
+      <div class="hud">
+        <div class="row">
+          <span class="pill">Nivel: <strong id="levelText">1</strong></span>
+          <span class="pill">Encuentros: <strong id="score">0</strong> / <span id="targetText">20</span></span>
+        </div>
+        <div class="row">
+          <span class="pill">Tiempo: <strong id="elapsed">00:00</strong> (<span id="remaining">-05:00</span>)</span>
+          <span class="pill">Promedio/encuentro: <strong id="avgTime">—</strong></span>
+          <span class="pill">Mejor: <strong id="bestTime">—</strong></span>
+          <span class="pill">Distancia mín.: <strong id="minDist">—</strong></span>
+        </div>
+        <div class="row">
+          <span class="pill">Gestos: <span id="gesturesText">—</span></span>
+        </div>
+      </div>
+
+      <div id="overlay">
+        <div class="card">
+          <h2 style="margin:0 0 8px 0; font-size:18px;">Instrucciones</h2>
+          <div class="grid">
+            <div>
+              <p style="margin:6px 0; color:#b6c6d8;">El video se muestra en modo <em>selfie</em>, pero el **eje X está corregido** para que el movimiento de los puntos sea natural. Junta ambos puntos para completar encuentros. Cada 3 encuentros sube el nivel. Configura <em>Minutos sesión</em> y <em>Meta</em> antes de iniciar.</p>
+              <div class="legend">
+                <div><span class="dot" style="background:#4ade80"></span>Índice levantado → Verde</div>
+                <div><span class="dot" style="background:#f472b6"></span>Índice + medio → Magenta</div>
+                <div><span class="dot" style="background:#60a5fa"></span>Pulgar arriba → Azul</div>
+                <div><span class="dot" style="background:#facc15"></span>Mano abierta → Amarillo</div>
+              </div>
+            </div>
+            <div>
+              <p style="margin:6px 0; color:#b6c6d8;"><strong>Métricas registradas:</strong></p>
+              <ul style="margin:6px 0 0 18px; color:#c9d7e3;">
+                <li>Timestamp, nivel, umbral, gestos izquierda/derecha</li>
+                <li>Distancia al encuentro y tiempo desde el anterior</li>
+              </ul>
+              <p style="margin:6px 0; color:#b6c6d8;">Al terminar, pulsa <strong>Exportar CSV</strong>.</p>
+            </div>
+          </div>
+          <p style="margin-top:10px;color:#b6c6d8;">Abre bajo <strong>https</strong> o <strong>localhost</strong> para que iOS permita la cámara.</p>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      Luz frontal, 40–60 cm de distancia, fondo simple. Si el gesto no es estable, activa el video para ajustar encuadre.
+    </footer>
+  </div>
+
+  <!-- MediaPipe clásico -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+  <script>
+    const videoEl = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const overlay = document.getElementById('overlay');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const levelSelect = document.getElementById('levelSelect');
+    const levelText = document.getElementById('levelText');
+    const gesturesText = document.getElementById('gesturesText');
+    const scoreEl = document.getElementById('score');
+    const targetText = document.getElementById('targetText');
+    const elapsedEl = document.getElementById('elapsed');
+    const remainingEl = document.getElementById('remaining');
+    const avgTimeEl = document.getElementById('avgTime');
+    const bestTimeEl = document.getElementById('bestTime');
+    const minDistEl = document.getElementById('minDist');
+    const minutesInput = document.getElementById('minutesInput');
+    const targetInput = document.getElementById('targetInput');
+    const exportBtn = document.getElementById('exportBtn');
+    const toggleVideoBtn = document.getElementById('toggleVideo');
+
+    let showVideo = false;
+    let running = false;
+    let level = 1;
+    let score = 0;
+
+    const leftCursor = { x: 0.25, y: 0.5, color: '#4ade80' };
+    const rightCursor = { x: 0.75, y: 0.5, color: '#4ade80' };
+
+    let meetThresholdPx = 70;
+    const levelConfigs = {
+      1: { startLeft: 0.25, startRight: 0.75, threshold: 80 },
+      2: { startLeft: 0.20, startRight: 0.80, threshold: 72 },
+      3: { startLeft: 0.15, startRight: 0.85, threshold: 65 },
+      4: { startLeft: 0.10, startRight: 0.90, threshold: 58 },
+      5: { startLeft: 0.08, startRight: 0.92, threshold: 52 },
+    };
+
+    // Métricas
+    let sessionStart = 0;
+    let lastMeetTime = 0;
+    let timerId = null;
+    let remainingMs = 0;
+    let minDistanceSeen = Infinity;
+    const rows = [];
+
+    function resize() {
+      const headerH = document.querySelector('header').offsetHeight;
+      const footerH = document.querySelector('footer').offsetHeight;
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight - headerH - footerH;
+      videoEl.width = Math.min(320, Math.round(window.innerWidth * 0.5));
+      videoEl.height = Math.round(videoEl.width * 3/4);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function setLevel(lvl) {
+      level = lvl;
+      levelText.textContent = String(level);
+      const cfg = levelConfigs[level];
+      leftCursor.x = cfg.startLeft; leftCursor.y = 0.5;
+      rightCursor.x = cfg.startRight; rightCursor.y = 0.5;
+      meetThresholdPx = cfg.threshold;
+    }
+    setLevel(Number(levelSelect.value));
+    levelSelect.addEventListener('change', e => setLevel(Number(e.target.value)));
+
+    toggleVideoBtn.addEventListener('click', () => {
+      showVideo = !showVideo;
+      videoEl.style.display = showVideo ? 'block' : 'none';
+    });
+
+    startBtn.addEventListener('click', async () => {
+      if (running) return;
+      targetText.textContent = targetInput.value;
+      await startSession();
+    });
+
+    stopBtn.addEventListener('click', stopSession);
+    resetBtn.addEventListener('click', resetSession);
+    exportBtn.addEventListener('click', exportCSV);
+
+    async function startSession() {
+      overlay.style.display = 'none';
+      running = true;
+      score = 0; scoreEl.textContent = '0';
+      minDistanceSeen = Infinity;
+      rows.length = 0;
+      exportBtn.disabled = true;
+      stopBtn.disabled = false;
+
+      const minutes = Math.max(1, Math.min(60, Number(minutesInput.value) || 5));
+      remainingMs = minutes * 60 * 1000;
+      sessionStart = performance.now();
+      lastMeetTime = sessionStart;
+
+      await initCamera();
+      initHands();
+      loop();
+      startTimer();
+    }
+
+    function stopSession() {
+      running = false;
+      stopTimer();
+      stopBtn.disabled = true;
+      exportBtn.disabled = rows.length === 0;
+    }
+
+    function resetSession() {
+      stopSession();
+      overlay.style.display = 'grid';
+      score = 0; scoreEl.textContent = '0';
+      elapsedEl.textContent = '00:00';
+      remainingEl.textContent = `-${pad2(Math.floor((Number(minutesInput.value)||5)))}:00`;
+      avgTimeEl.textContent = '—';
+      bestTimeEl.textContent = '—';
+      minDistEl.textContent = '—';
+      rows.length = 0;
+      exportBtn.disabled = true;
+      setLevel(Number(levelSelect.value));
+    }
+
+    function startTimer() {
+      updateTimeUI();
+      if (timerId) clearInterval(timerId);
+      timerId = setInterval(() => {
+        remainingMs -= 1000;
+        if (remainingMs <= 0) {
+          remainingMs = 0;
+          updateTimeUI();
+          stopSession();
+          return;
+        }
+        updateTimeUI();
+      }, 1000);
+    }
+    function stopTimer() {
+      if (timerId) { clearInterval(timerId); timerId = null; }
+    }
+    function updateTimeUI() {
+      const elapsed = Math.max(0, performance.now() - sessionStart);
+      elapsedEl.textContent = mmss(elapsed);
+      remainingEl.textContent = '-' + mmss(remainingMs);
+      const avg = averageEncounterTime();
+      avgTimeEl.textContent = isFinite(avg) ? mmss(avg) : '—';
+      bestTimeEl.textContent = bestEncounterTime() !== Infinity ? mmss(bestEncounterTime()) : '—';
+      minDistEl.textContent = isFinite(minDistanceSeen) ? minDistanceSeen.toFixed(1) + ' px' : '—';
+    }
+
+    async function initCamera() {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      videoEl.srcObject = stream;
+      await videoEl.play();
+    }
+
+    let hands;
+    function initHands() {
+      hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+      hands.setOptions({
+        selfieMode: true, // mantenemos selfie para video espejado
+        maxNumHands: 2,
+        modelComplexity: 0,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      });
+      hands.onResults(onResults);
+
+      const camera = new Camera(videoEl, {
+        onFrame: async () => {
+          await hands.send({ image: videoEl });
+          drawStage();
+        },
+        width: 640, height: 480
+      });
+      camera.start();
+    }
+
+    function onResults(results) {
+      if (!running) return;
+
+      const handsData = [];
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length) {
+        for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+          const lm = results.multiHandLandmarks[i];
+          const state = getGestureFromLandmarks(lm);
+          const tip = lm[8];
+          // *** X-axis correction: mirror to match selfie video ***
+          const mirroredX = 1 - tip.x;
+          handsData.push({ x: mirroredX, y: tip.y, gesture: state });
+        }
+      }
+
+      if (handsData.length === 1) {
+        const h = handsData[0];
+        if (h.x < 0.5) {
+          leftCursor.x = h.x; leftCursor.y = h.y; leftCursor.color = colorForGesture(h.gesture);
+        } else {
+          rightCursor.x = h.x; rightCursor.y = h.y; rightCursor.color = colorForGesture(h.gesture);
+        }
+      } else if (handsData.length >= 2) {
+        handsData.sort((a,b)=>a.x-b.x);
+        const L = handsData[0], R = handsData[1];
+        leftCursor.x = L.x; leftCursor.y = L.y; leftCursor.color = colorForGesture(L.gesture);
+        rightCursor.x = R.x; rightCursor.y = R.y; rightCursor.color = colorForGesture(R.gesture);
+      }
+
+      gesturesText.textContent = `Izq: ${labelForColor(leftCursor.color)} · Der: ${labelForColor(rightCursor.color)}`;
+      advanceIfMeeting();
+    }
+
+    // Heurística de gestos
+    function fingerExtended(lmTip, lmPip, lmMcp) { return (lmTip.y < lmPip.y) && (lmPip.y < lmMcp.y); }
+    function thumbExtended(lm) { return (lm[4].y < lm[3].y) && (lm[3].y < lm[2].y); }
+    function getGestureFromLandmarks(lm) {
+      const idx = fingerExtended(lm[8], lm[6], lm[5]);
+      const mid = fingerExtended(lm[12], lm[10], lm[9]);
+      const rng = fingerExtended(lm[16], lm[14], lm[13]);
+      const pnk = fingerExtended(lm[20], lm[18], lm[17]);
+      const thb = thumbExtended(lm);
+      const upCount = (idx?1:0)+(mid?1:0)+(rng?1:0)+(pnk?1:0)+(thb?1:0);
+      if (idx && !mid && !rng && !pnk) return 'Pointing_Up';
+      if (idx && mid && !rng && !pnk) return 'Victory';
+      if (thb && !idx && !mid && !rng && !pnk) return 'Thumb_Up';
+      if (idx && mid && rng && pnk) return 'Open_Palm';
+      if (upCount >= 4) return 'Open_Palm';
+      if (idx && !mid) return 'Pointing_Up';
+      if (idx && mid) return 'Victory';
+      if (thb) return 'Thumb_Up';
+      return 'Unknown';
+    }
+
+    function colorForGesture(g) {
+      switch (g) {
+        case 'Pointing_Up': return '#4ade80';
+        case 'Victory':     return '#f472b6';
+        case 'Thumb_Up':    return '#60a5fa';
+        case 'Open_Palm':   return '#facc15';
+        default:            return '#a3a3a3';
+      }
+    }
+    function labelForColor(hex) {
+      const map = {'#4ade80':'Verde', '#f472b6':'Magenta', '#60a5fa':'Azul', '#facc15':'Amarillo', '#a3a3a3':'—'};
+      return map[hex] || hex;
+    }
+
+    function drawStage() {
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      const grid = 36;
+      ctx.save();
+      ctx.globalAlpha = 0.09; ctx.strokeStyle = '#8aa4bf';
+      for (let x = (canvas.width % grid); x < canvas.width; x += grid) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,canvas.height); ctx.stroke(); }
+      for (let y = (canvas.height % grid); y < canvas.height; y += grid) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(canvas.width,y); ctx.stroke(); }
+      ctx.restore();
+      const lpx = leftCursor.x * canvas.width;
+      const lpy = leftCursor.y * canvas.height;
+      const rpx = rightCursor.x * canvas.width;
+      const rpy = rightCursor.y * canvas.height;
+      // Línea elástica
+      ctx.save();
+      const grad = ctx.createLinearGradient(lpx,lpy,rpx,rpy);
+      grad.addColorStop(0, leftCursor.color); grad.addColorStop(1, rightCursor.color);
+      ctx.strokeStyle = grad; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(lpx,lpy); ctx.lineTo(rpx,rpy); ctx.stroke();
+      ctx.restore();
+      // Puntos
+      drawDot(lpx,lpy,leftCursor.color,'L');
+      drawDot(rpx,rpy,rightCursor.color,'R');
+      // Umbral
+      const cx = (lpx + rpx)/2, cy = (lpy + rpy)/2;
+      ctx.save(); ctx.globalAlpha = 0.08; ctx.strokeStyle = '#c7d2fe';
+      ctx.beginPath(); ctx.arc(cx, cy, meetThresholdPx, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+    }
+
+    function drawDot(x,y,color,label) {
+      ctx.save();
+      ctx.shadowColor = color; ctx.shadowBlur = 16; ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(x,y,16,0,Math.PI*2); ctx.fill();
+      ctx.shadowBlur = 0; ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.font = '12px ui-monospace';
+      ctx.fillText(label, x-4, y+4); ctx.restore();
+    }
+
+    function advanceIfMeeting() {
+      const lpx = leftCursor.x * canvas.width, lpy = leftCursor.y * canvas.height;
+      const rpx = rightCursor.x * canvas.width, rpy = rightCursor.y * canvas.height;
+      const dx = lpx - rpx, dy = lpy - rpy;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+      if (dist < minDistanceSeen) minDistanceSeen = dist;
+      if (dist < meetThresholdPx) {
+        score += 1; scoreEl.textContent = String(score);
+        const now = performance.now();
+        const timeSinceLast = now - lastMeetTime;
+        lastMeetTime = now;
+        rows.push({
+          timestamp_iso: new Date().toISOString(),
+          elapsed_ms: Math.round(now - sessionStart),
+          level: level,
+          threshold_px: meetThresholdPx,
+          gesture_left: labelForColor(leftCursor.color),
+          gesture_right: labelForColor(rightCursor.color),
+          meet_distance_px: Number(dist.toFixed(2)),
+          time_since_prev_ms: Math.round(timeSinceLast)
+        });
+        if (score % 3 === 0 && level < 5) setLevel(level + 1);
+        else meetThresholdPx = Math.max(40, meetThresholdPx - 2);
+        updateTimeUI();
+        const target = Number(targetInput.value) || 0;
+        if (target > 0 && score >= target) { stopSession(); }
+      }
+    }
+
+    function averageEncounterTime() {
+      if (rows.length === 0) return Infinity;
+      const times = rows.map(r => r.time_since_prev_ms).slice(1);
+      const valid = times.length > 0 ? times : rows.map(r => r.time_since_prev_ms);
+      const sum = valid.reduce((a,b)=>a+b,0);
+      return sum / valid.length;
+    }
+    function bestEncounterTime() {
+      if (rows.length === 0) return Infinity;
+      const times = rows.map(r => r.time_since_prev_ms).slice(1);
+      const valid = times.length > 0 ? times : rows.map(r => r.time_since_prev_ms);
+      return Math.min(...valid);
+    }
+    function exportCSV() {
+      if (rows.length === 0) return;
+      const header = ['timestamp_iso','elapsed_ms','level','threshold_px','gesture_left','gesture_right','meet_distance_px','time_since_prev_ms'];
+      const lines = [header.join(',')];
+      for (const r of rows) { lines.push([r.timestamp_iso, r.elapsed_ms, r.level, r.threshold_px, r.gesture_left, r.gesture_right, r.meet_distance_px, r.time_since_prev_ms].join(',')); }
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const stamp = new Date().toISOString().replace(/[:.]/g,'-');
+      a.download = `neurotouch_bilateral_metrics_xfix_${stamp}.csv`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+    function pad2(n){ return String(n).padStart(2,'0'); }
+    function mmss(ms){ const s = Math.round(ms/1000); const mm = Math.floor(s/60), ss = s%60; return pad2(mm)+':'+pad2(ss); }
+
+  </script>
+</body>
+</html>
